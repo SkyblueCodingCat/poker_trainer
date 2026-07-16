@@ -16,6 +16,7 @@ The replay path uses _StateView shims to look like a GameState.
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Dict, List
 
@@ -151,6 +152,7 @@ def compute_hand_stats(state: GameState, starting_stacks: List[int]) -> List[Pla
 class CumulativeStats:
     """Session-level totals for a single player. All fields are cumulative
     counters; percentages are derived on read."""
+    seat: int
     name: str
     personality: str
     hands: int = 0
@@ -189,6 +191,8 @@ class CumulativeStats:
         if self.hands > 0 and big_blind > 0:
             bb_per_100 = round(100.0 * self.chips_won / (self.hands * big_blind), 1)
         return {
+            "key": f"seat:{self.seat}",
+            "seat": self.seat,
             "name": self.name,
             "personality": self.personality,
             "hands": self.hands,
@@ -216,28 +220,31 @@ class CumulativeStats:
 
 
 class StatsTracker:
-    """Session container — tracks cumulative stats keyed by player name.
+    """Session container — tracks cumulative stats by stable seat identity.
 
-    We key by name (not seat) because seats rotate, but Stone is always Stone.
-    Also keeps a per-hand timeline for charting.
+    The dealer button rotates, but players keep their seats for a session.
+    Names are display labels and may repeat, so they are not valid identities.
     """
     def __init__(self) -> None:
-        self.players: Dict[str, CumulativeStats] = {}
+        self.players: Dict[int, CumulativeStats] = {}
         # timeline: per-hand snapshot of every player. Each entry is
-        # {"hand": int, "snapshots": {name -> {chips_won, vpip, pfr, ...}}}
+        # {"hand": int, "snapshots": {"seat:N" -> {chips_won, vpip, pfr, ...}}}
         # The student (human) timeline is what the chart uses, but we store all.
         self.timeline: List[dict] = []
 
     def record_hand(self, hand_stats: List[PlayerHandStats]) -> None:
         for h in hand_stats:
             cum = self.players.setdefault(
-                h.name, CumulativeStats(name=h.name, personality=h.personality)
+                h.seat,
+                CumulativeStats(
+                    seat=h.seat, name=h.name, personality=h.personality,
+                ),
             )
             cum.add(h)
         # take a snapshot now (after applying this hand)
         snap = {}
-        for name, cum in self.players.items():
-            snap[name] = {
+        for seat, cum in self.players.items():
+            snap[f"seat:{seat}"] = {
                 "chips_won": cum.chips_won,
                 "vpip": _safe_pct(cum.vpip_num, cum.hands),
                 "pfr": _safe_pct(cum.pfr_num, cum.hands),
@@ -252,8 +259,12 @@ class StatsTracker:
 
     def snapshot(self, big_blind: int = 2) -> dict:
         return {
-            "players": [self.players[n].to_dict(big_blind) for n in sorted(self.players)],
-            "timeline": self.timeline,
+            "players": [
+                self.players[seat].to_dict(big_blind) for seat in sorted(self.players)
+            ],
+            # API callers may mutate/serialize this after releasing a runtime
+            # lock, so never expose the tracker's live list or nested entries.
+            "timeline": copy.deepcopy(self.timeline),
         }
 
 

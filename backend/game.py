@@ -159,8 +159,8 @@ class ActionRecord:
 class GameState:
     players: List[Player]
     button: int = 0  # seat index of dealer button
-    small_blind: int = 1
-    big_blind: int = 2
+    small_blind: int = 10
+    big_blind: int = 20
     deck: List[Card] = field(default_factory=list)
     board: List[Card] = field(default_factory=list)
     pot: int = 0
@@ -174,6 +174,10 @@ class GameState:
     # who has acted at the current betting level — when everyone in has acted
     # and matched current_bet, the street ends
     acted_this_street: set = field(default_factory=set)
+    # Bet level at which each seat last completed a voluntary action.  This is
+    # separate from acted_this_street because an incomplete all-in can require
+    # another call without reopening that player's raise rights.
+    acted_bet_levels: dict[int, int] = field(default_factory=dict)
     # showdown / result
     winners: List[dict] = field(default_factory=list)  # [{seats:[..], amount, reason}]
     revealed_cards: dict = field(default_factory=dict)  # seat -> hole cards str list
@@ -193,7 +197,7 @@ class GameState:
 
 # ---------- engine ----------
 
-def start_new_hand(players: List[Player], button: int, sb: int = 1, bb: int = 2,
+def start_new_hand(players: List[Player], button: int, sb: int = 10, bb: int = 20,
                    hand_number: int = 1, rng: Optional[random.Random] = None) -> GameState:
     """Reset per-hand state and post blinds. Players' stacks persist."""
     rng = rng or random.Random()
@@ -233,6 +237,7 @@ def start_new_hand(players: List[Player], button: int, sb: int = 1, bb: int = 2,
     state.to_act = first_to_act
     state.last_aggressor = bb_seat  # bb closes preflop action if uncontested
     state.acted_this_street = set()
+    state.acted_bet_levels = {}
     return state
 
 
@@ -294,11 +299,13 @@ def legal_actions(state: GameState, seat: int) -> dict:
     min_raise_to = state.current_bet + max(state.last_raise_size, state.big_blind)
     max_raise_to = p.invested_this_street + p.stack  # all-in cap
 
+    can_raise = _raise_reopened(state, seat)
+
     if state.current_bet == 0:
         # opening bet
         min_bet = state.big_blind
         max_bet = p.stack
-        if max_bet >= min_bet:
+        if can_raise and max_bet >= min_bet:
             actions.append({
                 "type": "bet",
                 "min": min_bet,
@@ -308,7 +315,7 @@ def legal_actions(state: GameState, seat: int) -> dict:
             # already added check above
             pass
     else:
-        if max_raise_to > state.current_bet:
+        if can_raise and max_raise_to > state.current_bet:
             actions.append({
                 "type": "raise",
                 "min_to": min(min_raise_to, max_raise_to),
@@ -354,6 +361,8 @@ def apply_action(state: GameState, seat: int, action: str, amount: int = 0) -> N
         _record(state, seat, "call", chips, p.invested_this_street)
 
     elif action in ("bet", "raise"):
+        if not _raise_reopened(state, seat):
+            raise ValueError("betting has not been reopened for this player")
         # `amount` is the TOTAL invested_this_street the player wants to reach
         target = amount
         if target <= state.current_bet and state.current_bet > 0:
@@ -374,18 +383,38 @@ def apply_action(state: GameState, seat: int, action: str, amount: int = 0) -> N
         chips = target - p.invested_this_street
         raise_increment = target - state.current_bet
         _move_chips(state, p, chips)
-        if raise_increment >= state.last_raise_size:
+        full_raise = raise_increment >= max(state.last_raise_size, state.big_blind)
+        if full_raise:
             state.last_raise_size = raise_increment
         state.current_bet = target
         state.last_aggressor = seat
-        # a raise re-opens action — others must respond again
-        state.acted_this_street = {seat}
+        # Only a full raise resets the action-completion set. An incomplete
+        # all-in still changes current_bet, so unmatched players will be asked
+        # to respond, but players who already acted do not automatically regain
+        # raise rights.
+        if full_raise:
+            state.acted_this_street = {seat}
         _record(state, seat, action, chips, p.invested_this_street)
     else:
         raise ValueError(f"unknown action {action!r}")
 
     state.acted_this_street.add(seat)
+    state.acted_bet_levels[seat] = state.current_bet
     _advance_turn(state)
+
+
+def _raise_reopened(state: GameState, seat: int) -> bool:
+    """Whether ``seat`` may bet/raise at the current wager level.
+
+    A player who has not acted may always raise. After acting, the player must
+    face at least one full raise. Several incomplete all-ins can cumulatively
+    reach that threshold and reopen action.
+    """
+    last_action_level = state.acted_bet_levels.get(seat)
+    if last_action_level is None:
+        return True
+    full_raise_size = max(state.last_raise_size, state.big_blind)
+    return state.current_bet - last_action_level >= full_raise_size
 
 
 def _move_chips(state: GameState, p: Player, chips: int) -> None:
@@ -457,6 +486,7 @@ def _next_street(state: GameState) -> None:
     state.current_bet = 0
     state.last_raise_size = state.big_blind
     state.acted_this_street = set()
+    state.acted_bet_levels = {}
     state.last_aggressor = None
 
     if state.street == Street.PREFLOP:
@@ -516,11 +546,13 @@ def _runout_to_showdown(state: GameState) -> None:
 
 def _award_uncontested(state: GameState, winner_seat: int) -> None:
     p = state.player(winner_seat)
+    amount = state.pot
     p.stack += state.pot
     state.winners = [{
         "seats": [winner_seat],
-        "amount": state.pot,
-        "reason": f"{p.name} wins ${state.pot} (others folded)",
+        "amount": amount,
+        "outcome": "folded",
+        "reason": f"{p.name} wins {_format_bb(amount, state.big_blind)} (others folded)",
     }]
     state.pot = 0
     state.street = Street.HAND_OVER
@@ -574,10 +606,28 @@ def _go_to_showdown(state: GameState) -> None:
         state.winners.append({
             "seats": winners,
             "amount": amount,
-            "reason": f"{names} wins ${amount} with {rank_name}",
+            "outcome": "showdown",
+            "rank_key": {
+                HandRank.HIGH_CARD.value: "high_card",
+                HandRank.PAIR.value: "one_pair",
+                HandRank.TWO_PAIR.value: "two_pair",
+                HandRank.TRIPS.value: "three_of_a_kind",
+                HandRank.STRAIGHT.value: "straight",
+                HandRank.FLUSH.value: "flush",
+                HandRank.FULL_HOUSE.value: "full_house",
+                HandRank.QUADS.value: "four_of_a_kind",
+                HandRank.STRAIGHT_FLUSH.value: "straight_flush",
+            }[top[0]],
+            "reason": f"{names} wins {_format_bb(amount, state.big_blind)} with {rank_name}",
         })
     state.pot = 0
     state.street = Street.HAND_OVER
+
+
+def _format_bb(chips: int, big_blind: int) -> str:
+    value = chips / big_blind
+    rendered = str(int(value)) if value.is_integer() else f"{value:.1f}"
+    return f"{rendered} BB"
 
 
 # ---------- view projection ----------
@@ -587,10 +637,10 @@ def view_for(state: GameState, seat: Optional[int]) -> dict:
 
     seat = None means "spectator / hand over reveal everything".
     """
-    reveal_all = state.street == Street.HAND_OVER and state.revealed_cards
+    reveal_all = state.street == Street.HAND_OVER
     players_view = []
     for i, p in enumerate(state.players):
-        show_cards = (i == seat) or reveal_all and (i in state.revealed_cards)
+        show_cards = (i == seat) or reveal_all
         players_view.append({
             "seat": i,
             "name": p.name,

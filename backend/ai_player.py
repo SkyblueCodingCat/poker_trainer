@@ -7,13 +7,14 @@ to Anthropic or OpenAI based on the LLM_PROVIDER env var.
 from __future__ import annotations
 
 import json
+import random
 import re
 
 from game import GameState, HAND_NAME, Street, best_hand, legal_actions
 from llm import chat as llm_chat
-from personalities import build_system_prompt
-
-
+from personalities import build_system_prompt, STUDENT_PERSONA
+from rules_engine import rules_decide
+from director import director_decide
 def build_situation_prompt(state: GameState, seat: int) -> str:
     """Render the game state from `seat`'s point of view as a user message."""
     p = state.player(seat)
@@ -21,7 +22,20 @@ def build_situation_prompt(state: GameState, seat: int) -> str:
 
     lines = []
     lines.append(f"=== HAND #{state.hand_number} | STREET: {state.street.value.upper()} ===")
-    lines.append(f"Blinds: ${state.small_blind}/${state.big_blind}, 3-handed cash game.")
+    lines.append(f"Blinds: ${state.small_blind}/${state.big_blind}, {n}-handed cash game.")
+
+    # Table-size awareness: ranges MUST tighten at larger tables
+    if n >= 7:
+        lines.append("")
+        lines.append(f"*** {n}-player table alert *** This is a FULL-RING game, NOT a short-handed game.")
+        lines.append(f"- Your preflop ranges MUST be MUCH tighter than in 4-handed play.")
+        lines.append(f"- From early/middle position: only open with premium hands (TT+, AQ+).")
+        lines.append(f"- From late position (BTN/CO): you can open wider but still respect EP openers.")
+        lines.append(f"- Facing a raise: fold marginal hands you'd play short-handed. Respect EP raises.")
+        lines.append(f"- 3-bet only with QQ+, AK from any position. Cold-calling 3-bets is dangerous.")
+        lines.append(f"- Multi-way pots are common — bluff less, value-bet more.")
+    elif n <= 4:
+        lines.append(f"  ({n}-handed: ranges can be wider than full-ring, more aggression required.)")
     lines.append("")
 
     # seats around the table, starting from button
@@ -58,6 +72,28 @@ def build_situation_prompt(state: GameState, seat: int) -> str:
     lines.append(f"Pot: ${state.pot}")
     lines.append(f"Current bet to match this street: ${state.current_bet}")
     lines.append("")
+
+    # Personality reminder — prime the LLM to actually follow its role
+    pers_reminders = {
+        "live_lag": "YOU ARE CROCODILE, THE LAG BLUFFER. If your hand is in range, RAISE it. Never limp. Never cold-call passively. AGGRESSION is your identity.",
+        "live_lag_rules": "YOU ARE CROCODILE, THE LAG BLUFFER (rules engine — fast decisions).",
+        "live_station": "YOU ARE WHALE, THE CALLING STATION. You call with any pair, any draw. You rarely raise. You don't like folding.",
+        "live_station_rules": "YOU ARE WHALE, THE CALLING STATION (rules engine — fast decisions).",
+        "live_nit": "YOU ARE TURTLE, THE TIGHT-WEAK NIT. You only play premium hands. You fold to aggression. You are scared money.",
+        "live_nit_rules": "YOU ARE TURTLE, THE TIGHT-WEAK NIT (rules engine — fast decisions).",
+        "gto_live": "YOU ARE SHARK, THE BALANCED GTO PLAYER. In this full-ring game, your ranges are TIGHT from EP but you steal wide from LP.",
+    }
+    reminder = pers_reminders.get(p.personality, "")
+    if reminder:
+        lines.append(f"=== Your role this hand: {reminder} ===")
+        lines.append("")
+
+    # student persona — so opponents know who they're playing against
+    lines.append("")
+    lines.append("=== 桌上玩家的风格 ===")
+    lines.append(STUDENT_PERSONA)
+    lines.append("")
+
     lines.append(f"Your hole cards: {' '.join(str(c) for c in p.hole_cards)}")
     lines.append(f"Your stack: ${p.stack}")
     lines.append(f"You've put ${p.invested_this_street} into this betting round so far.")
@@ -112,11 +148,53 @@ def _parse_action_json(text: str) -> dict:
     return json.loads(m.group(0))
 
 
-def decide(state: GameState, seat: int) -> dict:
-    """Ask the AI for a decision. Returns {action, amount, reasoning}."""
+def uses_remote_model(state: GameState, seat: int, train_mode: bool = False) -> bool:
+    """Return whether this decision performs network-backed model inference."""
+    personality = state.player(seat).personality
+    return bool(train_mode or not (personality or "").endswith("_rules"))
+
+
+def decide(state: GameState, seat: int, train_mode: bool = False,
+           rng: random.Random | None = None) -> dict:
+    """Ask the AI for a decision. Returns {action, amount, reasoning}.
+
+    - train_mode: uses a single director LLM that sees all hole cards.
+    - Rule-based opponents (personality ending in "_rules") use zero-cost engine.
+    - Otherwise: independent LLM call per opponent.
+    """
     p = state.player(seat)
     if not p.personality:
         raise ValueError(f"seat {seat} has no personality")
+
+    # ---- director mode: one LLM controls all AIs ----
+    if train_mode:
+        decision = director_decide(state, seat)
+        legal = legal_actions(state, seat)
+        types = {a["type"] for a in legal["actions"]}
+        if decision["action"] not in types:
+            if "check" in types: decision = {"action":"check","amount":0,"reasoning":"(fallback)","reasoning_key":"reason.safeFallback"}
+            elif "call" in types:
+                ca = next(a for a in legal["actions"] if a["type"]=="call")
+                decision = {"action":"call","amount":ca["amount"],"reasoning":"(fallback)","reasoning_key":"reason.safeFallback"}
+            else: decision = {"action":"fold","amount":0,"reasoning":"(fallback)","reasoning_key":"reason.safeFallback"}
+        return decision
+
+    # ---- rule-engine path (zero latency, zero cost) ----
+    if p.personality.endswith("_rules"):
+        diff = "live" if (p.personality.endswith("_live_rules") or p.personality.startswith("live_")) else "medium"
+        decision = rules_decide(state, seat, difficulty=diff, rng=rng)
+        # safety clamp
+        legal = legal_actions(state, seat)
+        types = {a["type"] for a in legal["actions"]}
+        if decision["action"] not in types:
+            if "check" in types: decision = {"action":"check","amount":0,"reasoning":"(fallback)","reasoning_key":"reason.safeFallback"}
+            elif "call" in types:
+                ca = next(a for a in legal["actions"] if a["type"]=="call")
+                decision = {"action":"call","amount":ca["amount"],"reasoning":"(fallback)","reasoning_key":"reason.safeFallback"}
+            else: decision = {"action":"fold","amount":0,"reasoning":"(fallback)","reasoning_key":"reason.safeFallback"}
+        return decision
+
+    # ---- LLM path ----
     system = build_system_prompt(p.personality)
     user = build_situation_prompt(state, seat)
 
@@ -148,6 +226,7 @@ def decide(state: GameState, seat: int) -> dict:
         "action": action,
         "amount": amount,
         "reasoning": reasoning or "(silent)",
+        **({"reasoning_key": "reason.silent"} if not reasoning else {}),
     }
 
 
@@ -163,6 +242,9 @@ def coach_review(state: GameState, human_seat: int) -> str:
 
 重要：用户消息里会显式给出每位玩家的"最终成牌等级"和组成的 5 张牌。这是引擎算好的 ground truth，
 直接采信，不要自己重新评估手牌等级（这是过去常出错的地方）。
+
+【你的学生（You）是下面这个玩家——请按照他的真实风格评估他的决策，给他针对性的建议】
+""" + STUDENT_PERSONA + "\n\n" + """
 
 【按场景调整分析重心】
 - 走到摊牌：重心放在 hand strength / value betting / bluff-catching / sizing 等 postflop 主题。
@@ -258,8 +340,12 @@ def coach_review(state: GameState, human_seat: int) -> str:
     lines.append("")
     lines.append("请聚焦学生这手最关键的决策点，给出针对性复盘。")
 
+    import os
+    coach_model = os.environ.get("POKER_COACH_MODEL")
+
     return llm_chat(
         system=coach_system,
         user="\n".join(lines),
         max_tokens=600,
+        model=coach_model,
     ).strip()

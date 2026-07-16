@@ -1,30 +1,130 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en" data-locale="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Poker Trainer · 3-handed</title>
+<meta name="theme-color" content="#0b0e0e">
+<meta name="description" content="A private AI poker training lab that finds leaks, assigns drills, and verifies improvement.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.svg">
+<title>Poker Trainer AI · Your private training lab</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div id="app">
+  <div id="runtime-toast" class="runtime-toast hidden" role="status" aria-live="polite" aria-atomic="true">
+    <span id="runtime-toast-message"></span>
+    <button id="btn-close-toast" class="toast-close" type="button" aria-label="Dismiss message" data-i18n-aria="toast.dismiss">×</button>
+  </div>
 
   <header class="top-bar">
-    <div class="brand">♠ 德州扑克训练场 <span class="sub">3 人桌 · 100bb · 对战 AI</span></div>
+    <button class="brand" id="nav-home" aria-label="Open training dashboard" data-i18n-aria="nav.homeAria">
+      <span class="brand-mark">P<span>♠</span></span>
+      <span class="brand-copy">POKER TRAINER <small>AI LAB / BETA</small></span>
+    </button>
+    <nav class="main-nav" aria-label="Primary navigation" data-i18n-aria="nav.primaryAria">
+      <button class="nav-link active" data-view="dashboard" data-i18n="nav.dashboard">Dashboard</button>
+      <button class="nav-link" data-view="game" data-i18n="nav.train">Train</button>
+      <button class="nav-link" id="nav-reports" data-i18n="nav.reports">Reports</button>
+    </nav>
     <div class="top-actions">
-      <button id="btn-history" class="ghost">📚 历史</button>
-      <button id="btn-stats" class="ghost">📊 数据</button>
-      <button id="btn-new-game" class="ghost">重开一局</button>
-      <button id="btn-next-hand" class="primary" disabled>下一手 →</button>
+      <div class="locale-switch" role="group" aria-label="Language" data-i18n-aria="language.label">
+        <button type="button" data-locale="en" aria-pressed="true">EN</button>
+        <button type="button" data-locale="zh-CN" aria-pressed="false">简中</button>
+      </div>
+      <button id="btn-history" class="icon-action" aria-label="Hand history" data-i18n="nav.history" data-i18n-aria="nav.historyAria">History</button>
+      <button id="btn-stats" class="icon-action" aria-label="Session statistics" data-i18n="nav.stats" data-i18n-aria="nav.statsAria">Stats</button>
+      <button id="btn-upgrade" class="upgrade-chip">PRO <span>$9.99</span></button>
     </div>
   </header>
 
-  <main class="layout">
+  <main id="dashboard-view" class="dashboard product-view">
+    <section class="dashboard-intro">
+      <div>
+        <p class="eyebrow"><span data-i18n="dashboard.log">PERSONAL TRAINING LOG /</span> <span id="today-label">TODAY</span></p>
+        <h1 data-i18n-html="dashboard.heroHtml">Find the leak.<br><em>Train the decision.</em></h1>
+        <p class="intro-copy" data-i18n="dashboard.intro">A private 8-max live cash lab that watches your patterns—not your results—and builds the next drill around what costs you most.</p>
+      </div>
+      <div class="baseline-dial" id="baseline-dial" style="--progress: 0">
+        <div><strong id="baseline-count">0</strong><span data-i18n="dashboard.handsSuffix">/ 30 hands</span></div>
+        <small data-i18n="dashboard.baseline">BASELINE</small>
+      </div>
+    </section>
+
+    <section class="dashboard-grid">
+      <article class="signal-card priority-card">
+        <div class="card-kicker"><span>01</span> <span data-i18n="dashboard.nextSignal">NEXT SIGNAL</span></div>
+        <div id="primary-leak-empty" class="signal-empty">
+          <p data-i18n="dashboard.notEnough">Not enough decisions yet.</p>
+          <h2 data-i18n="dashboard.buildBaseline">Build your baseline</h2>
+          <p data-i18n="dashboard.baselineHelp">Play 30 hands so the coach can separate costly patterns from one-off mistakes.</p>
+        </div>
+        <div id="primary-leak" class="hidden">
+          <div class="severity-line"><span id="primary-leak-confidence" data-i18n="dashboard.early">EARLY SIGNAL</span><b id="primary-leak-severity">00</b></div>
+          <h2 id="primary-leak-name" data-i18n="leaks.excessive_limp.name">Passive preflop entries</h2>
+          <p id="primary-leak-evidence" data-i18n="dashboard.evidenceEmpty">0 errors across 0 decisions</p>
+          <div class="meter"><i id="primary-leak-meter"></i></div>
+        </div>
+        <button class="arrow-cta" id="btn-baseline"><span class="cta-copy" data-i18n="dashboard.startBaseline">START 8-MAX BASELINE</span> <span>↗</span></button>
+      </article>
+
+      <article class="signal-card plan-card">
+        <div class="card-kicker"><span>02</span> <span data-i18n="dashboard.todayWork">TODAY'S WORK</span></div>
+        <div id="plan-empty" class="plan-empty">
+          <div class="plan-index">D0</div>
+          <h2 data-i18n="dashboard.noPlan">No plan assigned</h2>
+          <p data-i18n="dashboard.planHelp">Generate a seven-day plan from the decisions already on file.</p>
+          <button id="btn-generate-plan" class="primary-lab" data-i18n="dashboard.buildPlan">BUILD MY PLAN</button>
+        </div>
+        <div id="plan-active" class="hidden">
+          <div class="plan-index" id="plan-day">D1</div>
+          <p class="plan-target" id="plan-target" data-i18n="dashboard.targetDefault">TARGET / PREFLOP</p>
+          <h2 id="plan-title" data-i18n="leaks.excessive_limp.title">Raise or release</h2>
+          <p id="plan-focus" data-i18n="leaks.excessive_limp.focus">Enter unopened pots with initiative.</p>
+          <div class="plan-meta"><span id="plan-duration" data-i18n="dashboard.durationDefault">6 MIN</span><span>8-MAX</span><span>150 BB</span></div>
+          <button id="btn-start-drill" class="primary-lab" data-i18n="dashboard.startDrill">START TODAY'S DRILL</button>
+        </div>
+      </article>
+
+      <article class="signal-card proof-card">
+        <div class="card-kicker"><span>03</span> <span data-i18n="dashboard.proof">PROOF OF WORK</span></div>
+        <div class="proof-graph" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="proof-row"><span data-i18n="dashboard.decisions">DECISIONS LOGGED</span><strong id="decisions-logged">0</strong></div>
+        <div class="proof-row"><span data-i18n="dashboard.leaks">LEAKS TRACKED</span><strong>12</strong></div>
+        <div class="proof-row"><span data-i18n="dashboard.reviews">DEEP REVIEWS LEFT</span><strong id="reviews-left">3</strong></div>
+        <button class="text-cta" id="btn-view-report" data-i18n="dashboard.openReport">OPEN WEEKLY REPORT →</button>
+      </article>
+    </section>
+
+    <section class="method-strip">
+      <span data-i18n="dashboard.loop">THE LOOP</span>
+      <ol><li><b>01</b> <span data-i18n="dashboard.observe">Observe</span></li><li><b>02</b> <span data-i18n="dashboard.diagnose">Diagnose</span></li><li><b>03</b> <span data-i18n="dashboard.drill">Drill</span></li><li><b>04</b> <span data-i18n="dashboard.retest">Retest</span></li></ol>
+      <p data-i18n="dashboard.safety">Training decisions only. No real money. No live-game assistance.</p>
+    </section>
+  </main>
+
+  <section id="report-view" class="report-view product-view hidden">
+    <div class="report-heading"><p class="eyebrow" data-i18n="report.eyebrow">WEEKLY REVIEW / PRIVATE</p><h1 data-i18n="report.title">Your decision profile</h1><p data-i18n="report.subtitle">Confidence grows with opportunities, not wins or losses.</p></div>
+    <div id="leak-report" class="leak-report"></div>
+    <button class="arrow-cta" data-view="dashboard"><span data-i18n="report.back">BACK TO DASHBOARD</span> <span>↙</span></button>
+  </section>
+
+  <main id="game-view" class="layout product-view hidden" tabindex="-1">
+
+    <div class="game-toolbar">
+      <div><span class="live-dot"></span><b data-i18n="table.training">8-MAX TRAINING</b><span class="sub" data-i18n="table.offlineBotsDefault">8-MAX · 150 BB · OFFLINE BOTS</span></div>
+      <div id="active-drill-chip" class="active-drill-chip hidden" aria-live="polite">
+        <span class="drill-prefix" data-i18n="table.targetPrefix">TARGET /</span>
+        <span class="drill-name"></span>
+      </div>
+      <div><button id="btn-new-game" class="ghost" data-i18n="table.newSession">NEW SESSION</button><button id="btn-next-hand" class="primary" disabled data-i18n="table.nextHand">NEXT HAND →</button></div>
+    </div>
 
     <section class="table-wrap">
       <div class="table">
         <!-- player seats positioned absolutely -->
-        <div class="seat seat-top" id="seat-2">
+        <div class="seat seat-top" id="seat-4">
           <div class="player-info">
             <div class="player-name"></div>
             <div class="player-stack"></div>
@@ -33,9 +133,10 @@
           <div class="player-bet"></div>
           <div class="dealer-button hidden">D</div>
           <div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
         </div>
 
-        <div class="seat seat-left" id="seat-1">
+        <div class="seat seat-left" id="seat-2">
           <div class="player-info">
             <div class="player-name"></div>
             <div class="player-stack"></div>
@@ -44,6 +145,45 @@
           <div class="player-bet"></div>
           <div class="dealer-button hidden">D</div>
           <div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
+        </div>
+
+        <!-- 8-player extra seats (hidden in 4-player mode) -->
+        <div class="seat seat-top-right seat-extra" id="seat-5">
+          <div class="player-info"><div class="player-name"></div><div class="player-stack"></div></div>
+          <div class="player-cards"></div><div class="player-bet"></div>
+          <div class="dealer-button hidden">D</div><div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
+        </div>
+        <div class="seat seat-top-left seat-extra" id="seat-3">
+          <div class="player-info"><div class="player-name"></div><div class="player-stack"></div></div>
+          <div class="player-cards"></div><div class="player-bet"></div>
+          <div class="dealer-button hidden">D</div><div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
+        </div>
+        <div class="seat seat-bot-left seat-extra" id="seat-1">
+          <div class="player-info"><div class="player-name"></div><div class="player-stack"></div></div>
+          <div class="player-cards"></div><div class="player-bet"></div>
+          <div class="dealer-button hidden">D</div><div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
+        </div>
+        <div class="seat seat-bot-right seat-extra" id="seat-7">
+          <div class="player-info"><div class="player-name"></div><div class="player-stack"></div></div>
+          <div class="player-cards"></div><div class="player-bet"></div>
+          <div class="dealer-button hidden">D</div><div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
+        </div>
+
+        <div class="seat seat-right" id="seat-6">
+          <div class="player-info">
+            <div class="player-name"></div>
+            <div class="player-stack"></div>
+          </div>
+          <div class="player-cards"></div>
+          <div class="player-bet"></div>
+          <div class="dealer-button hidden">D</div>
+          <div class="action-bubble"></div>
+          <button class="peek-btn hidden" title="Reveal cards" data-i18n-title="table.reveal">👁</button>
         </div>
 
         <div class="seat seat-bottom" id="seat-0">
@@ -58,81 +198,159 @@
         </div>
 
         <div class="board">
-          <div class="pot-label">底池 <span id="pot-amount">$0</span></div>
+          <div class="pot-label"><span data-i18n="table.pot">POT</span> <span id="pot-amount">0 BB</span></div>
           <div class="community" id="community"></div>
-          <div class="street-label" id="street-label">PREFLOP</div>
+          <div class="street-label" id="street-label" data-i18n="street.preflop">PREFLOP</div>
         </div>
 
         <div class="thinking hidden" id="thinking">
           <div class="dot"></div><div class="dot"></div><div class="dot"></div>
-          <span id="thinking-name">AI 思考中…</span>
+          <span id="thinking-name" data-i18n="table.aiActingDefault">AI IS ACTING…</span>
         </div>
       </div>
 
       <!-- action bar (you) -->
+      <div class="ai-retry hidden" id="ai-retry" role="status">
+        <span data-i18n="table.aiPaused">Bot action paused. Your table is unchanged.</span>
+        <button id="btn-retry-ai" class="ghost" type="button" data-i18n="table.retryBot">RETRY BOT</button>
+      </div>
       <div class="action-bar" id="action-bar">
+        <!-- rebuy bar (shown when busted) -->
+        <div class="rebuy-bar hidden" id="rebuy-bar">
+          <button id="btn-rebuy" class="warning" style="padding:14px 32px;font-size:16px;" data-i18n="table.rebuy">RESET TO 150 BB</button>
+        </div>
+        <!-- normal action buttons -->
+        <div id="normal-bar">
         <div class="action-buttons">
-          <button data-action="fold" class="danger">Fold 弃牌</button>
-          <button data-action="check">Check 过牌</button>
-          <button data-action="call">Call 跟注 <span class="sub-amt"></span></button>
-          <button data-action="raise" class="primary">Raise 加注 <span class="sub-amt"></span></button>
+          <button data-action="fold" class="danger" data-i18n="table.fold">FOLD</button>
+          <button data-action="check" data-i18n="table.check">CHECK</button>
+          <button data-action="call"><span class="action-copy" data-i18n="table.call">CALL</span> <span class="sub-amt"></span></button>
+          <button data-action="raise" class="primary"><span class="action-copy" data-i18n="table.raise">RAISE</span> <span class="sub-amt"></span></button>
         </div>
         <div class="raise-controls hidden">
           <input type="range" id="raise-slider" min="0" max="0" value="0" step="1">
           <input type="number" id="raise-input" min="0" max="0" value="0">
           <div class="quick-sizes">
-            <button data-frac="0.5">½ 底池</button>
-            <button data-frac="0.66">⅔ 底池</button>
-            <button data-frac="1">1× 底池</button>
-            <button data-frac="2">2× 底池</button>
-            <button data-frac="all">全下</button>
+            <button data-frac="0.5">½ <span data-i18n="table.pot">POT</span></button>
+            <button data-frac="0.66">⅔ <span data-i18n="table.pot">POT</span></button>
+            <button data-frac="1">1× <span data-i18n="table.pot">POT</span></button>
+            <button data-frac="2">2× <span data-i18n="table.pot">POT</span></button>
+            <button data-frac="all" data-i18n="table.allIn">ALL-IN</button>
           </div>
-          <button id="confirm-raise" class="primary">确认加注</button>
-          <button id="cancel-raise" class="ghost">取消</button>
+          <button id="confirm-raise" class="primary" data-i18n="table.confirm">CONFIRM</button>
+          <button id="cancel-raise" class="ghost" data-i18n="table.cancel">CANCEL</button>
         </div>
+        </div><!-- end normal-bar -->
       </div>
     </section>
 
     <aside class="sidebar">
       <div class="panel">
-        <h3>第 <span id="hand-num">#1</span> 手 · 行动记录</h3>
-        <div class="log" id="action-log"></div>
+        <h3 id="action-log-title" data-i18n="table.handLogDefault">HAND #1 · ACTION LOG</h3>
+        <div class="log panel-scroll" id="action-log" role="log" aria-label="Hand action log" data-i18n-aria="table.actionLogAria" tabindex="0"></div>
       </div>
       <div class="panel">
-        <h3>AI 决策思路</h3>
-        <div class="ai-reasoning" id="ai-reasoning"></div>
+        <h3 data-i18n="table.opponentNotes">OPPONENT NOTES</h3>
+        <div class="ai-reasoning panel-scroll" id="ai-reasoning" role="region" aria-label="Opponent notes" data-i18n-aria="table.opponentNotesAria" tabindex="0"></div>
       </div>
     </aside>
   </main>
 
+  <div class="modal hidden" id="paywall-modal">
+    <div class="modal-content paywall-modal" role="dialog" aria-modal="true" aria-labelledby="paywall-title" aria-describedby="paywall-description">
+      <button class="modal-close" id="btn-close-paywall" aria-label="Close" data-i18n-aria="modal.close">×</button>
+      <p class="eyebrow">POKER TRAINER / PRO</p>
+      <h2 id="paywall-title" data-i18n-html="paywall.titleHtml">Train the leak<br>until it disappears.</h2>
+      <ul id="paywall-description"><li data-i18n="paywall.feature1">Full adaptive 7-day plans</li><li data-i18n="paywall.feature2">30 deep AI reviews every month</li><li data-i18n="paywall.feature3">Advanced opponent direction</li><li data-i18n="paywall.feature4">Private weekly progress reports</li></ul>
+      <div class="price-choice selected"><b>$69.99</b><span data-i18n="paywall.yearly">YEARLY · $5.83/MO</span><em data-i18n="paywall.best">BEST VALUE</em></div>
+      <div class="price-choice"><b>$9.99</b><span data-i18n="paywall.monthly">MONTHLY</span></div>
+      <button id="btn-paywall-intent" class="primary-lab" data-i18n="paywall.join">JOIN THE EARLY ACCESS LIST</button>
+      <small data-i18n="paywall.preview">Validation preview only. No payment will be collected.</small>
+    </div>
+  </div>
+
   <!-- history modal -->
   <div class="modal hidden" id="history-modal">
     <div class="modal-content history-modal">
-      <button class="modal-close" id="btn-close-history" title="关闭" aria-label="关闭">×</button>
-      <h2>历史会话</h2>
-      <p class="history-hint">每次「重开一局」=一个会话。可以查看数据、接着玩、或删除（含确认）。</p>
+      <button class="modal-close" id="btn-close-history" title="Close" aria-label="Close" data-i18n-title="modal.close" data-i18n-aria="modal.close">×</button>
+      <h2 data-i18n="history.title">Training history</h2>
+      <p class="history-hint" data-i18n="history.hint">Each reset creates one local session. Review, resume, or delete it here.</p>
       <div class="history-list" id="history-list"></div>
+      <div class="modal-actions">
+        <button id="btn-clear-empty" class="ghost" style="font-size:11px;" data-i18n="history.clearEmpty">Clear empty sessions</button>
+      </div>
     </div>
   </div>
 
   <!-- new game / opponent picker modal -->
   <div class="modal hidden" id="newgame-modal">
     <div class="modal-content newgame-modal">
-      <h2>选择对手开局</h2>
-      <p class="newgame-hint">3 人桌：你 + 两个 AI 对手。挑选两种风格。</p>
+      <h2 data-i18n="newgame.title">Start an 8-max session</h2>
+      <p class="newgame-hint">
+        <span data-i18n="newgame.hint">You + seven local training bots.</span>
+        <button id="btn-mode-4" class="mode-toggle hidden">4-max</button>
+        <button id="btn-mode-6" class="mode-toggle hidden">6-max</button>
+        <button id="btn-mode-8" class="mode-toggle active">8-max</button>
+      </p>
       <div class="picker-grid">
-        <div class="picker-col">
-          <div class="picker-label">座位 1（左侧）</div>
+        <!-- seats ordered clockwise from BTN -->
+        <div class="picker-col" id="picker-col-1">
+          <div class="picker-label" data-i18n="newgame.seat1">Seat 1 · lower left</div>
           <div class="picker-options" id="picker-seat1"></div>
         </div>
-        <div class="picker-col">
-          <div class="picker-label">座位 2（顶部）</div>
+        <div class="picker-col" id="picker-col-2">
+          <div class="picker-label" data-i18n="newgame.seat2">Seat 2 · left</div>
           <div class="picker-options" id="picker-seat2"></div>
+        </div>
+        <div class="picker-col" id="picker-col-3">
+          <div class="picker-label" data-i18n="newgame.seat3">Seat 3 · upper left</div>
+          <div class="picker-options" id="picker-seat3"></div>
+        </div>
+        <div class="picker-col" id="picker-col-4">
+          <div class="picker-label" data-i18n="newgame.seat4">Seat 4 · top</div>
+          <div class="picker-options" id="picker-seat4"></div>
+        </div>
+        <!-- 8-player extra pickers (hidden in 4-player) -->
+        <div class="picker-col picker-extra" id="picker-col-5">
+          <div class="picker-label" data-i18n="newgame.seat5">Seat 5 · upper right</div>
+          <div class="picker-options" id="picker-seat5"></div>
+        </div>
+        <div class="picker-col picker-extra" id="picker-col-6">
+          <div class="picker-label" data-i18n="newgame.seat6">Seat 6 · right</div>
+          <div class="picker-options" id="picker-seat6"></div>
+        </div>
+        <div class="picker-col picker-extra" id="picker-col-7">
+          <div class="picker-label" data-i18n="newgame.seat7">Seat 7 · lower right</div>
+          <div class="picker-options" id="picker-seat7"></div>
         </div>
       </div>
       <div class="modal-actions">
-        <button id="btn-confirm-newgame" class="primary">开始新局</button>
-        <button id="btn-cancel-newgame" class="ghost">取消</button>
+        <button id="btn-confirm-newgame" class="primary" data-i18n="newgame.start">Start session</button>
+        <button id="btn-cancel-newgame" class="ghost" data-i18n="newgame.cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- accessible destructive-action confirmation -->
+  <div class="modal confirmation-layer hidden" id="abandon-modal">
+    <div class="modal-content confirmation-modal" role="dialog" aria-modal="true" aria-labelledby="abandon-title" aria-describedby="abandon-description">
+      <button class="modal-close" id="btn-close-abandon" type="button" aria-label="Cancel and close" data-i18n-aria="abandon.close">×</button>
+      <p class="eyebrow" data-i18n="abandon.eyebrow">UNFINISHED HAND / CHECKPOINT</p>
+      <h2 id="abandon-title" data-i18n="abandon.title">Leave this hand?</h2>
+      <p id="abandon-description" class="confirmation-copy" data-i18n="abandon.description">
+        The current unfinished hand will be discarded. Completed history stays saved, and this hand will not count toward your baseline.
+      </p>
+      <div class="confirmation-preserved" aria-label="What is preserved" data-i18n-aria="abandon.preservedAria">
+        <span data-i18n="abandon.completed">COMPLETED HANDS</span><strong data-i18n="abandon.safe">SAFE</strong>
+        <span data-i18n="abandon.credit">BASELINE CREDIT</span><strong data-i18n="abandon.notCounted">NOT COUNTED</strong>
+      </div>
+      <div id="abandon-error" class="confirmation-error hidden" role="alert" aria-live="assertive" aria-atomic="true">
+        <span id="abandon-error-message"></span>
+        <button id="btn-dismiss-abandon-error" class="ghost" type="button" data-i18n="abandon.dismiss">Dismiss</button>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-cancel-abandon" class="ghost" type="button" data-i18n="abandon.keep">Keep playing</button>
+        <button id="btn-confirm-abandon" class="danger" type="button" data-i18n="abandon.discard">Discard hand &amp; start</button>
       </div>
     </div>
   </div>
@@ -140,29 +358,29 @@
   <!-- stats modal -->
   <div class="modal hidden" id="stats-modal">
     <div class="modal-content stats-modal">
-      <button class="modal-close" id="btn-close-stats" title="关闭" aria-label="关闭">×</button>
+      <button class="modal-close" id="btn-close-stats" title="Close" aria-label="Close" data-i18n-title="modal.close" data-i18n-aria="modal.close">×</button>
       <div class="stats-header">
-        <h2>数据面板</h2>
+        <h2 data-i18n="stats.title">Decision statistics</h2>
         <div class="stats-meta" id="stats-meta"></div>
       </div>
       <div class="stats-session-bar">
-        <label for="session-select">查看哪一局：</label>
+        <label for="session-select" data-i18n="stats.session">Session:</label>
         <select id="session-select"></select>
-        <span class="stats-session-hint">管理 / 接着玩 / 删除请用顶部 📚 历史</span>
+        <span class="stats-session-hint" data-i18n="stats.hint">Use history to resume or delete a session.</span>
       </div>
       <div class="stats-charts" id="stats-charts"></div>
       <div class="stats-body" id="stats-body"></div>
       <div class="stats-legend">
         <details>
-          <summary>这些数据是什么意思？</summary>
+          <summary data-i18n="stats.explain">What do these metrics mean?</summary>
           <ul class="legend-list">
-            <li><b>VPIP</b>（自愿入池率）翻牌前主动跟注/加注的频率，不含被迫的盲注。3-handed 健康范围约 35-45%。</li>
-            <li><b>PFR</b>（翻牌前加注率）。健康约 28-38%，与 VPIP 差距过大说明 limp/call 太多。</li>
-            <li><b>3Bet%</b> 面对开局加注时再加注的频率。健康 6-10%。</li>
-            <li><b>F3B%</b>（被 3bet 时弃牌率）。&lt;35% 太松，&gt;70% 容易被 bluff 剥削。</li>
-            <li><b>C-bet%</b> 翻牌前最后加注者在翻牌持续下注的频率。50-70% 较常见。</li>
-            <li><b>WTSD%</b>（看到翻牌后到达摊牌的频率）。看 postflop 多"粘"。</li>
-            <li><b>BB/100</b> 每 100 手赢/输多少个大盲——总体水平的硬指标。</li>
+            <li><b>VPIP</b> <span data-i18n="stats.vpip">is the share of hands voluntarily entered preflop, excluding forced blinds.</span></li>
+            <li><b>PFR</b> <span data-i18n="stats.pfr">is preflop raise rate. A large VPIP gap often signals excess limp/call.</span></li>
+            <li><b>3Bet%</b> <span data-i18n="stats.threeBet">measures reraises facing an open and needs position and sample context.</span></li>
+            <li><b>F3B%</b> <span data-i18n="stats.f3b">is fold-to-3-bet rate.</span></li>
+            <li><b>C-bet%</b> <span data-i18n="stats.cbet">is flop continuation-bet rate as the preflop aggressor.</span></li>
+            <li><b>WTSD%</b> <span data-i18n="stats.wtsd">is the share of flop-seen hands reaching showdown.</span></li>
+            <li><b>BB/100</b> <span data-i18n="stats.bb100">is big blinds won or lost per 100 hands.</span></li>
           </ul>
         </details>
       </div>
@@ -172,14 +390,14 @@
   <!-- review panel (左下角常驻，hand_over 时自动显示) -->
   <div class="review-panel hidden" id="review-panel">
     <div class="review-header" id="review-header">
-      <span class="review-title">📋 <span id="review-title-text">上一手</span></span>
-      <button class="review-toggle" id="review-toggle" title="折叠/展开">−</button>
+      <span class="review-title">📋 <span id="review-title-text" data-i18n="review.lastHand">Last hand</span></span>
+      <button class="review-toggle" id="review-toggle" title="Collapse or expand" data-i18n-title="review.collapse">−</button>
     </div>
     <div class="review-body" id="review-body">
       <div class="reveal" id="reveal-cards"></div>
       <div class="winners" id="winners-list"></div>
       <div class="coach-section">
-        <button id="btn-coach" class="primary review-coach-btn">请教练复盘</button>
+        <button id="btn-coach" class="primary review-coach-btn" data-i18n="review.request">Request deep review</button>
         <div class="coach-note hidden" id="coach-note"></div>
       </div>
     </div>
@@ -187,6 +405,8 @@
 
 </div>
 
+<script src="/i18n.js"></script>
+<script src="/ui-safety.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

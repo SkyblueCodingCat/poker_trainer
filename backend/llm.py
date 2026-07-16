@@ -36,9 +36,9 @@ def _get_provider():
     return _provider_cache
 
 
-def chat(system: str, user: str, max_tokens: int = 300) -> str:
-    """Single-turn chat. Returns the model's text response."""
-    return _get_provider().chat(system, user, max_tokens)
+def chat(system: str, user: str, max_tokens: int = 300, model: str = None) -> str:
+    """Single-turn chat. Optionally override the default model."""
+    return _get_provider().chat(system, user, max_tokens, model=model)
 
 
 # ---- Anthropic ----
@@ -65,9 +65,9 @@ class AnthropicProvider:
             or "claude-opus-4-5"
         )
 
-    def chat(self, system: str, user: str, max_tokens: int = 300) -> str:
+    def chat(self, system: str, user: str, max_tokens: int = 300, model: str = None) -> str:
         resp = self.client.messages.create(
-            model=self.model,
+            model=model or self.model,
             max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": user}],
@@ -94,9 +94,9 @@ class OpenAIProvider:
             or "gpt-4o"
         )
 
-    def chat(self, system: str, user: str, max_tokens: int = 300) -> str:
+    def chat(self, system: str, user: str, max_tokens: int = 300, model: str = None) -> str:
         resp = self.client.chat.completions.create(
-            model=self.model,
+            model=model or self.model,
             max_tokens=max_tokens,
             messages=[
                 {"role": "system", "content": system},

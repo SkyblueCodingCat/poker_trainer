@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: poker-trainer-ai-validation
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: POKER_IAP_SANDBOX
+        value: "0"
+    disk:
+      name: validation-data
+      mountPath: /app/data
+      sizeGB: 1
